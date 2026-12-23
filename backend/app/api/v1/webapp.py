@@ -25,7 +25,7 @@ from app.models.order import Order
 from app.models.batch import Batch
 from sqlalchemy.orm import selectinload
 from app.api.v1.orders import CartItemIn as OrderLineIn, _out, build_order_items
-from app.services.orders import active_batch, next_order_number
+from app.services.orders import CutIn, active_batch, next_order_number
 from app.services.promos import apply_promo
 
 router = APIRouter()
@@ -40,6 +40,7 @@ class WebappCartItemIn(BaseModel):
     name: str = Field(max_length=200)
     price: str = Field(max_length=32)
     quantity: str = Field(max_length=32)
+    cut: CutIn = None
 
 
 class CheckoutIn(BaseModel):
@@ -107,6 +108,7 @@ def _to_webapp_order(order: Order, batch: Batch | None) -> WebappOrderOut:
                 "product_name": i.product_name,
                 "quantity": str(i.quantity),
                 "line_total": str(i.line_total),
+                "cut": i.cut,
             }
             for i in order.items
         ],
@@ -188,7 +190,7 @@ async def submit_cart(
         raise HTTPException(400, "deadline_passed")
 
     client = await _upsert_client(session, user)
-    rows = [OrderLineIn(product_id=i.product_id, quantity=Decimal(i.quantity)) for i in body.items]
+    rows = [OrderLineIn(product_id=i.product_id, quantity=Decimal(i.quantity), cut=i.cut) for i in body.items]
     items, subtotal = await build_order_items(session, rows, batch.id)
     if not (body.promo_code or "").strip():
         raise HTTPException(400, "Укажите промокод — без него заказ не оформить")

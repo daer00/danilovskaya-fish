@@ -24,7 +24,7 @@
 
 - **Batch** — партия: `deadline`, `pickup_date`, `is_open`, товары через `BatchProduct` (sale/purchase).
 - **Product** — глобальный каталог; в продаже только enabled в открытой партии.
-- **Order** — статусы + `promo_code`, `discount`, `total` (после скидки), позиции с `line_total`.
+- **Order** — статусы + `promo_code`, `discount`, `total` (после скидки), позиции с `line_total` и `cut` (разделка: «на стейки», «на филе», свой текст; один товар может идти несколькими строками).
 - **PromoCode** — `percent` \| `fixed`, `max_uses`, `used_count`, `valid_from`/`valid_until` (календарь **Europe/Moscow**).
 - **Client**, **CashEntry**, **Expense**, **BotMessage**, **OutboundMessage**.
 
@@ -72,6 +72,10 @@
 - По дедлайну scheduler закрывает и вызывает `open_successor_batch` (+14 дней).
 - Ручное закрытие текущей → тоже successor.
 - Создание **новой** открытой / открытие другой существующей закрывает старые **без** лишнего successor (открытая уже есть).
+
+**Списки партии** (Заказы → «Копировать: поставщику / курьеру», `services/order_lists.py`):
+нумерация рыб общая, без `cancelled`/`processing`; половины одного товара сводятся в `n.1`/`n.2`
+(сначала с одинаковой разделкой), непарная дополняется «свободной половиной». Разделка — только из `OrderItem.cut`, не из комментария заказа.
 
 ## 8. Потоки клиента
 

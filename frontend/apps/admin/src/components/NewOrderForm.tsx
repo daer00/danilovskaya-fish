@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { apiGet, apiSend } from '../api'
+import { CutInput } from './CutInput'
 
 type Batch = { id: number; title: string; is_open: boolean }
 type Product = { id: number; name: string; price: number; allow_halves: boolean; unit: 'pcs' | 'kg' }
@@ -12,7 +13,7 @@ type BatchLine = {
   enabled: boolean
 }
 type ClientOpt = { id: number; full_name: string | null; phone: string | null }
-type Line = { product_id: number; quantity: number }
+type Line = { product_id: number; quantity: number; cut?: string }
 
 function labelOf(c: ClientOpt) {
   return [c.full_name?.trim() || 'Без имени', c.phone].filter(Boolean).join(' · ')
@@ -181,7 +182,7 @@ export function NewOrderForm({
         comment: comment.trim() || null,
         pickup_slot: pickupSlot,
         promo_code: promoCode.trim() || null,
-        items: items.map((l) => ({ product_id: l.product_id, quantity: l.quantity })),
+        items: items.map((l) => ({ product_id: l.product_id, quantity: l.quantity, cut: l.cut?.trim() || null })),
         status: 'confirmed',
       })
       onDone()
@@ -311,6 +312,9 @@ export function NewOrderForm({
               <button type="button" className="btn--ghost" onClick={() => setLines((list) => list.filter((_, j) => j !== i))}>
                 ×
               </button>
+            )}
+            {products.find((x) => x.id === l.product_id)?.unit !== 'kg' && (
+              <CutInput value={l.cut || ''} onChange={(cut) => setLine(i, { cut })} />
             )}
           </div>
         ))}

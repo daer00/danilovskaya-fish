@@ -43,6 +43,18 @@ def qty_kb(halves: bool) -> InlineKeyboardBuilder:
     return b
 
 
+CUTS = {"steak": "на стейки", "fillet": "на филе"}
+
+
+def cut_kb() -> InlineKeyboardBuilder:
+    b = InlineKeyboardBuilder()
+    for code, label in CUTS.items():
+        b.button(text=label.capitalize(), callback_data=f"cut:{code}")
+    b.button(text="Без разделки", callback_data="cut:none")
+    b.adjust(2, 1)
+    return b
+
+
 def after_add_kb() -> InlineKeyboardBuilder:
     b = InlineKeyboardBuilder()
     b.button(text="Добавить ещё", callback_data="cart:more")

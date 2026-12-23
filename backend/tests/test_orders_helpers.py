@@ -4,16 +4,17 @@ from __future__ import annotations
 
 from decimal import Decimal
 
-from app.services.orders import compose_items, fmt_money, fmt_qty, render
+from app.services.orders import compose_items, fmt_money, fmt_qty, norm_cut, render
 
 
 class _Item:
-    def __init__(self, name: str, qty: Decimal, price: Decimal, weight: Decimal | None = None):
+    def __init__(self, name: str, qty: Decimal, price: Decimal, weight: Decimal | None = None, cut: str | None = None):
         self.product_name = name
         self.quantity = qty
         self.unit_price = price
         self.line_total = (price * qty).quantize(Decimal("0.01"))
         self.actual_weight_kg = weight
+        self.cut = cut
 
 
 def test_fmt_qty_half():
@@ -37,3 +38,13 @@ def test_compose():
 def test_compose_with_weight():
     text = compose_items([_Item("Форель", Decimal("1"), Decimal("1000"), Decimal("2.450"))])
     assert "2,45 кг" in text
+
+
+def test_compose_with_cut():
+    text = compose_items([_Item("Форель", Decimal("1"), Decimal("1000"), cut="на стейки")])
+    assert text.startswith("• Форель (на стейки) — 1 ×")
+
+
+def test_norm_cut():
+    assert norm_cut("  На   филе ") == "на филе"
+    assert norm_cut("  ") is None
