@@ -19,7 +19,15 @@ from app.models.batch_product import BatchProduct
 from app.models.client import Client
 from app.models.order import Order, OrderItem
 from app.models.product import Product
-from app.services.orders import compose_items, load_order, next_order_number, notify_order_ready, notify_order_status
+from app.services.order_lists import ListRow, build_lists
+from app.services.orders import (
+    CutIn,
+    compose_items,
+    load_order,
+    next_order_number,
+    notify_order_ready,
+    notify_order_status,
+)
 
 router = APIRouter()
 
@@ -34,6 +42,7 @@ class OrderItemOut(BaseModel):
     unit_price: Decimal
     line_total: Decimal
     actual_weight_kg: Decimal | None = None
+    cut: str | None = None
 
     model_config = {"from_attributes": True}
 
@@ -69,6 +78,7 @@ class ItemPatch(BaseModel):
     actual_weight_kg: Decimal | None = None
     unit_price: Decimal | None = None
     line_total: Decimal | None = None
+    cut: CutIn = None
 
 
 class ItemsIn(BaseModel):
@@ -81,9 +91,15 @@ class SummaryLine(BaseModel):
     total: Decimal
 
 
+class OrderListsOut(BaseModel):
+    supplier: str
+    courier: str
+
+
 class CartLineIn(BaseModel):
     product_id: int
     quantity: Decimal
+    cut: CutIn = None
 
 
 class AdminOrderCreate(BaseModel):
@@ -187,6 +203,7 @@ async def create_order(
                 unit_price=bp.sale_price,
                 quantity=qty,
                 line_total=line,
+                cut=row.cut,
             )
         )
 
@@ -234,7 +251,7 @@ async def update_items(
     _: CurrentAdmin,
     session: Annotated[AsyncSession, Depends(get_session)],
 ) -> OrderOut:
-    """Вес перед выдачей + цена/сумма позиции → пересчёт итога заказа."""
+    """Разделка, вес перед выдачей, цена/сумма позиции (правка цены/веса → пересчёт итога)."""
     order = await load_order(session, order_id)
     if not order:
         raise HTTPException(404, "not_found")
@@ -245,6 +262,8 @@ async def update_items(
         item = by_id.get(patch.id)
         if not item:
             raise HTTPException(400, f"item {patch.id}")
+        if "cut" in patch.model_fields_set:
+            item.cut = patch.cut
         if patch.actual_weight_kg is not None:
             item.actual_weight_kg = patch.actual_weight_kg
         if patch.unit_price is not None:
@@ -253,6 +272,9 @@ async def update_items(
             item.line_total = patch.line_total
         elif patch.unit_price is not None:
             item.line_total = (item.unit_price * item.quantity).quantize(Decimal("0.01"))
+    if not any(p.model_fields_set - {"id", "cut"} for p in payload.items):
+        await session.commit()  # только разделка — деньги не трогаем
+        return _out(order)
     subtotal = sum((i.line_total for i in order.items), Decimal("0")).quantize(Decimal("0.01"))
     from app.services.promos import calc_discount, normalize_code
     from app.models.promo_code import PromoCode
@@ -338,3 +360,22 @@ async def purchase_summary(
         .order_by(OrderItem.product_name)
     )
     return [SummaryLine(product_name=n, quantity=q, total=t) for n, q, t in rows.all()]
+
+
+@router.get("/lists/{batch_id}", response_model=OrderListsOut)
+async def order_lists(
+    batch_id: int, _: CurrentAdmin, session: Annotated[AsyncSession, Depends(get_session)]
+) -> OrderListsOut:
+    """Тексты для поставщика и курьера с общей нумерацией рыб."""
+    rows = await session.execute(
+        select(
+            Order.full_name, OrderItem.product_id, OrderItem.product_name,
+            OrderItem.quantity, Product.unit, OrderItem.cut,
+        )
+        .join(OrderItem, OrderItem.order_id == Order.id)
+        .join(Product, Product.id == OrderItem.product_id)
+        .where(Order.batch_id == batch_id, Order.status.notin_([OrderStatus.CANCELLED, OrderStatus.PROCESSING]))
+        .order_by(Order.number, Order.id, OrderItem.id)
+    )
+    supplier, courier = build_lists([ListRow(*r) for r in rows.all()])
+    return OrderListsOut(supplier=supplier, courier=courier)

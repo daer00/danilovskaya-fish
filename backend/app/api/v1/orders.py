@@ -20,6 +20,7 @@ from app.models.order import Order, OrderItem
 from app.models.product import Product
 from app.models.batch_product import BatchProduct
 from app.services.orders import (
+    CutIn,
     active_batch,
     batch_placeholders,
     compose_items,
@@ -36,6 +37,7 @@ router = APIRouter(dependencies=[Depends(require_bot_token)])
 class CartItemIn(BaseModel):
     product_id: int
     quantity: Decimal
+    cut: CutIn = None
 
 
 class OrderCreate(BaseModel):
@@ -54,6 +56,7 @@ class OrderItemOut(BaseModel):
     unit_price: Decimal
     quantity: Decimal
     line_total: Decimal
+    cut: str | None = None
 
     model_config = {"from_attributes": True}
 
@@ -148,6 +151,7 @@ async def build_order_items(
                 unit_price=bp.sale_price,
                 quantity=qty,
                 line_total=line,
+                cut=row.cut,
             )
         )
     return items, total

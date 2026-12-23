@@ -52,7 +52,8 @@ def _cart_sum(cart: list[dict], discount: Decimal | None = None) -> tuple[str, s
         line = p * q
         total += line
         q_s = str(q.normalize()).replace(".", ",")
-        lines.append(f"• {i['name']} — {q_s} × {p:.0f} ₽")
+        cut = f" ({i['cut']})" if i.get("cut") else ""
+        lines.append(f"• {i['name']}{cut} — {q_s} × {p:.0f} ₽")
     disc = Decimal(str(discount or 0))
     if disc > 0:
         total = max(total - disc, Decimal("0"))
@@ -119,6 +120,7 @@ async def start_checkout_from_items(
             "name": str(i["name"]),
             "price": str(i["price"]),
             "quantity": str(i["quantity"]),
+            "cut": i.get("cut"),
         }
         for i in items
     ]
@@ -208,11 +210,36 @@ async def buy(cq: CallbackQuery, state: FSMContext) -> None:
     await cq.answer()
 
 
-async def _add_to_cart(message: Message, state: FSMContext, qty: Decimal) -> None:
+async def _ask_cut(message: Message, state: FSMContext, qty: Decimal) -> None:
+    """После количества — разделка; для весового товара шаг не нужен."""
+    await state.update_data(qty=str(qty))
+    if (await state.get_data())["product"].get("unit") == "kg":
+        await _add_to_cart(message, state, None)
+        return
+    await state.set_state(OrderFSM.cut)
+    await message.answer("Как разделать рыбу? Выберите вариант или напишите свой:", reply_markup=kb.cut_kb().as_markup())
+
+
+@router.callback_query(OrderFSM.cut, F.data.startswith("cut:"))
+async def cut_pick(cq: CallbackQuery, state: FSMContext) -> None:
+    await _add_to_cart(cq.message, state, kb.CUTS.get(cq.data.split(":")[1]))
+    await cq.answer()
+
+
+@router.message(OrderFSM.cut)
+async def cut_text(message: Message, state: FSMContext) -> None:
+    cut = (message.text or "").strip()
+    if not cut or len(cut) > 255:
+        await message.answer("Напишите разделку текстом, до 255 символов, или нажмите кнопку выше.")
+        return
+    await _add_to_cart(message, state, cut)
+
+
+async def _add_to_cart(message: Message, state: FSMContext, cut: str | None) -> None:
     data = await state.get_data()
-    p = data["product"]
+    p, qty = data["product"], Decimal(data["qty"])
     cart = list(data.get("cart") or [])
-    cart.append({"product_id": p["id"], "name": p["name"], "price": p["price"], "quantity": str(qty)})
+    cart.append({"product_id": p["id"], "name": p["name"], "price": p["price"], "quantity": str(qty), "cut": cut})
     await state.update_data(cart=cart, product=None)
     await state.set_state(None)
     q_s = str(qty.normalize()).replace(".", ",")
@@ -243,7 +270,7 @@ async def qty_pick(cq: CallbackQuery, state: FSMContext) -> None:
         await cq.message.answer(texts.get("qty_bad_half" if p.get("allow_halves") else "qty_bad_whole"))
         await cq.answer()
         return
-    await _add_to_cart(cq.message, state, q)
+    await _ask_cut(cq.message, state, q)
     await cq.answer()
 
 
@@ -266,7 +293,7 @@ async def qty_custom(message: Message, state: FSMContext) -> None:
     except (InvalidOperation, TypeError):
         await message.answer(texts.get("qty_bad_half" if p["allow_halves"] else "qty_bad_whole"))
         return
-    await _add_to_cart(message, state, q)
+    await _ask_cut(message, state, q)
 
 
 @router.callback_query(F.data == "cart:more")
@@ -416,7 +443,10 @@ async def confirm_order(cq: CallbackQuery, state: FSMContext) -> None:
         "phone": data["phone"],
         "comment": data.get("comment"),
         "pickup_slot": data.get("pickup_slot") or "first",
-        "items": [{"product_id": i["product_id"], "quantity": i["quantity"]} for i in data.get("cart") or []],
+        "items": [
+            {"product_id": i["product_id"], "quantity": i["quantity"], "cut": i.get("cut")}
+            for i in data.get("cart") or []
+        ],
         "promo_code": promo,
     }
     try:

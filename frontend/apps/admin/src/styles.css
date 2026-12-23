@@ -220,6 +220,8 @@ button.quiet-link {
   padding-left: 0.55rem;
   padding-right: 0.55rem;
 }
+.new-order__line .cut-input { grid-column: 1 / -1; }
+.order-lines .cut-input { width: 100%; margin-top: 0.45rem; box-sizing: border-box; }
 .new-order__add { width: auto !important; justify-self: start; }
 .new-order__total { margin: 0.2rem 0 0; font-size: 0.95rem; }
 .client-pick { display: grid; gap: 0.35rem; }

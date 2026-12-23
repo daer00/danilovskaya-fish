@@ -4,7 +4,9 @@ from __future__ import annotations
 
 from datetime import UTC, datetime
 from decimal import Decimal
+from typing import Annotated
 
+from pydantic import AfterValidator, Field
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
@@ -15,6 +17,14 @@ from app.models.batch import Batch
 from app.models.client import Client
 from app.models.messaging import BotMessage, OutboundMessage
 from app.models.order import Order, OrderItem
+
+
+def norm_cut(v: str | None) -> str | None:
+    s = " ".join((v or "").split())
+    return s[0].lower() + s[1:] if s else None
+
+
+CutIn = Annotated[str | None, Field(max_length=255), AfterValidator(norm_cut)]
 
 
 def fmt_money(v: Decimal | float | int) -> str:
@@ -33,8 +43,9 @@ def compose_items(items: list[OrderItem]) -> str:
     lines = []
     for i in items:
         w = f", вес {fmt_qty(i.actual_weight_kg)} кг" if i.actual_weight_kg is not None else ""
+        cut = f" ({i.cut})" if i.cut else ""
         lines.append(
-            f"• {i.product_name} — {fmt_qty(i.quantity)} × {fmt_money(i.unit_price)} ₽"
+            f"• {i.product_name}{cut} — {fmt_qty(i.quantity)} × {fmt_money(i.unit_price)} ₽"
             f"{w} = {fmt_money(i.line_total)} ₽"
         )
     return "\n".join(lines)

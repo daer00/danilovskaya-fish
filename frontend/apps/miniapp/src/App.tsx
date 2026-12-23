@@ -16,13 +16,15 @@ type Batch = {
   pickup_place: string
   is_open: boolean
 } | null
-type CartItem = { product: Product; quantity: number }
+/** Один товар может быть в нескольких строках — с разной разделкой */
+type CartItem = { id: number; product: Product; quantity: number; cut: string }
 type Step = 'catalog' | 'cart' | 'profile'
 type PastOrderItem = {
   product_id: number
   product_name: string
   quantity: string
   line_total: string
+  cut?: string | null
 }
 type PastOrder = {
   id: number
@@ -41,7 +43,13 @@ const MEDIA_BASE = import.meta.env.VITE_API_BASE ?? ''
 const CART_KEY = 'fish:miniapp:cart'
 const tg = () => window.Telegram?.WebApp
 
-type StoredCartLine = { product_id: number; quantity: number }
+type StoredCartLine = { product_id: number; quantity: number; cut?: string }
+
+const CUTS = ['на стейки', 'на филе']
+let lineSeq = 0
+function cartLine(product: Product, quantity: number, cut = ''): CartItem {
+  return { id: ++lineSeq, product, quantity, cut }
+}
 
 function readStoredCart(): StoredCartLine[] {
   try {
@@ -57,7 +65,7 @@ function readStoredCart(): StoredCartLine[] {
 function writeStoredCart(cart: CartItem[]) {
   localStorage.setItem(
     CART_KEY,
-    JSON.stringify(cart.map((i) => ({ product_id: i.product.id, quantity: i.quantity }))),
+    JSON.stringify(cart.map((i) => ({ product_id: i.product.id, quantity: i.quantity, cut: i.cut }))),
   )
 }
 
@@ -65,7 +73,7 @@ function restoreCart(products: Product[], stored: StoredCartLine[]): CartItem[] 
   const out: CartItem[] = []
   for (const line of stored) {
     const product = products.find((p) => p.id === line.product_id)
-    if (product) out.push({ product, quantity: line.quantity })
+    if (product) out.push(cartLine(product, line.quantity, line.cut))
   }
   return out
 }
@@ -119,7 +127,7 @@ function stepSize(product: Product) {
   return product.unit === 'kg' || product.allow_halves ? 0.5 : 1
 }
 function cartQty(cart: CartItem[], id: number) {
-  return cart.find((x) => x.product.id === id)?.quantity ?? 0
+  return cart.reduce((s, x) => (x.product.id === id ? s + x.quantity : s), 0)
 }
 function unitSuffix(unit: Product['unit']) {
   return unit === 'kg' ? 'кг' : 'шт.'
@@ -166,6 +174,7 @@ function cartPayload(cart: CartItem[], promoCode?: string) {
       name: i.product.name,
       price: i.product.price,
       quantity: String(i.quantity),
+      cut: i.cut.trim() || null,
     })),
     ...(promoCode?.trim() ? { promo_code: promoCode.trim() } : {}),
   }
@@ -193,6 +202,40 @@ function AppNav({
         Мои заказы
       </button>
     </nav>
+  )
+}
+
+function CutPicker({ cut, onChange }: { cut: string; onChange: (cut: string) => void }) {
+  const [custom, setCustom] = useState(Boolean(cut) && !CUTS.includes(cut))
+  return (
+    <div className="cut-picker">
+      <select
+        aria-label="Разделка"
+        value={custom ? 'custom' : cut}
+        onChange={(e) => {
+          const own = e.target.value === 'custom'
+          setCustom(own)
+          onChange(own ? '' : e.target.value)
+        }}
+      >
+        <option value="">Без разделки</option>
+        {CUTS.map((c) => (
+          <option key={c} value={c}>
+            Разделать {c}
+          </option>
+        ))}
+        <option value="custom">Свой вариант…</option>
+      </select>
+      {custom && (
+        <input
+          aria-label="Свой вариант разделки"
+          value={cut}
+          maxLength={255}
+          placeholder="Например: голову на стейки, хвост на филе"
+          onChange={(e) => onChange(e.target.value)}
+        />
+      )}
+    </div>
   )
 }
 
@@ -465,20 +508,19 @@ export function App() {
     }
   }
 
-  function changeQty(p: Product, delta: number) {
+  /** Без lineId (каталог): меняем последнюю строку товара или добавляем новую */
+  function changeQty(p: Product, delta: number, lineId?: number) {
     setCart((c) => {
-      const i = c.findIndex((x) => x.product.id === p.id)
-      const cur = i >= 0 ? c[i].quantity : 0
-      const next = +(cur + delta).toFixed(2)
-      if (next <= 0) return c.filter((x) => x.product.id !== p.id)
-      if (i >= 0) {
-        const copy = [...c]
-        copy[i] = { ...copy[i], quantity: next }
-        return copy
-      }
-      return [...c, { product: p, quantity: next }]
+      const line = lineId ? c.find((x) => x.id === lineId) : c.filter((x) => x.product.id === p.id).pop()
+      if (!line) return delta > 0 ? [...c, cartLine(p, delta)] : c
+      const quantity = +(line.quantity + delta).toFixed(2)
+      return quantity <= 0 ? c.filter((x) => x !== line) : c.map((x) => (x === line ? { ...x, quantity } : x))
     })
     tg()?.HapticFeedback?.impactOccurred('light')
+  }
+
+  function splitLine(line: CartItem) {
+    setCart((c) => c.flatMap((x) => (x.id === line.id ? [x, cartLine(x.product, stepSize(x.product))] : [x])))
   }
 
   function repeatOrder(order: PastOrder, withChanges: boolean) {
@@ -490,7 +532,7 @@ export function App() {
     let skipped = 0
     for (const row of order.items) {
       const product = products.find((p) => p.id === row.product_id)
-      if (product) next.push({ product, quantity: Number(row.quantity) })
+      if (product) next.push(cartLine(product, Number(row.quantity), row.cut || ''))
       else skipped += 1
     }
     if (!next.length) {
@@ -665,7 +707,7 @@ export function App() {
         <div className="cart-page">
           <h1>Ваш заказ</h1>
           <ol className="howto">
-            <li>Проверьте состав заказа</li>
+            <li>Проверьте состав и выберите разделку</li>
             <li>Введите промокод зоны — без него заказ не оформить</li>
             <li>Нажмите «Оформить» — бот пришлёт подтверждение</li>
             <li>Оплата и детали — в чате с ботом</li>
@@ -678,7 +720,7 @@ export function App() {
               {cart.map((i) => {
                 const line = Number(i.product.price) * i.quantity
                 return (
-                  <li key={i.product.id}>
+                  <li key={i.id}>
                     <div className="list-top">
                       <b>{i.product.name}</b>
                       <div className="list-meta">
@@ -689,8 +731,19 @@ export function App() {
                     <QtyStepper
                       product={i.product}
                       qty={i.quantity}
-                      onChange={(d) => changeQty(i.product, d)}
+                      onChange={(d) => changeQty(i.product, d, i.id)}
                     />
+                    {i.product.unit !== 'kg' && (
+                      <>
+                        <CutPicker
+                          cut={i.cut}
+                          onChange={(cut) => setCart((c) => c.map((x) => (x.id === i.id ? { ...x, cut } : x)))}
+                        />
+                        <button type="button" className="cut-split" onClick={() => splitLine(i)}>
+                          + Ещё такую же с другой разделкой
+                        </button>
+                      </>
+                    )}
                   </li>
                 )
               })}

@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState } from 'react'
 import { Link, useSearchParams } from 'react-router-dom'
 import { apiGet, apiSend } from '../api'
+import { CutInput } from '../components/CutInput'
 import { NewOrderForm } from '../components/NewOrderForm'
 import { PageHeader } from '../components/PageHeader'
 import { ORDER_STATUS_LABEL, ORDER_STATUS_OPTIONS } from '../lib/orderStatuses'
@@ -13,6 +14,7 @@ type Item = {
   unit_price: number
   line_total: number
   actual_weight_kg: number | null
+  cut: string | null
 }
 type Order = {
   id: number
@@ -22,6 +24,7 @@ type Order = {
   status_label: string
   full_name: string
   phone: string
+  comment: string | null
   total: number
   promo_code?: string | null
   discount?: number
@@ -32,6 +35,21 @@ type Order = {
 }
 type Batch = { id: number; title: string; is_open: boolean }
 type CatalogProduct = { id: number; name: string; is_active: boolean }
+
+function ItemCut({ item, disabled, onSave }: { item: Item; disabled: boolean; onSave: (cut: string) => Promise<void> }) {
+  const [cut, setCut] = useState(item.cut || '')
+  useEffect(() => setCut(item.cut || ''), [item.cut])
+  return (
+    <CutInput
+      value={cut}
+      disabled={disabled}
+      onChange={setCut}
+      onBlur={() => {
+        if (cut.trim() !== (item.cut || '')) void onSave(cut)
+      }}
+    />
+  )
+}
 
 export function Orders() {
   const [params, setParams] = useSearchParams()
@@ -132,12 +150,39 @@ export function Orders() {
     }
   }
 
+  async function saveCut(o: Order, item: Item, cut: string) {
+    try {
+      const updated = await apiSend<Order>('PATCH', `/admin/orders/${o.id}/items`, { items: [{ id: item.id, cut }] })
+      setRows((list) => list.map((x) => (x.id === o.id ? { ...x, ...updated } : x)))
+    } catch (e) {
+      alert(e instanceof Error ? e.message : 'Не удалось сохранить разделку')
+    }
+  }
+
   async function notifyTg(o: Order) {
     try {
       await apiSend('POST', `/admin/orders/${o.id}/notify`)
       alert('Отправлено в Telegram')
     } catch (e) {
       alert(e instanceof Error ? e.message : 'Ошибка')
+    }
+  }
+
+  async function copyList(kind: 'supplier' | 'courier') {
+    if (batchId === 'all') return alert('Сначала выберите партию')
+    const text = apiGet<{ supplier: string; courier: string }>(`/admin/orders/lists/${batchId}`).then((r) => {
+      if (!r[kind]) throw new Error('В партии нет заказов')
+      return r[kind]
+    })
+    try {
+      // Промис внутри ClipboardItem: Safari запрещает копировать после await
+      const blob = text.then((t) => new Blob([t], { type: 'text/plain' }))
+      await navigator.clipboard.write([new ClipboardItem({ 'text/plain': blob })])
+      await text
+      alert(kind === 'supplier' ? 'Список для поставщика скопирован' : 'Список для курьера скопирован')
+    } catch (e) {
+      const reason = await text.then(() => e, (x: unknown) => x)
+      alert(reason instanceof Error ? reason.message : 'Не удалось скопировать')
     }
   }
 
@@ -192,6 +237,12 @@ export function Orders() {
             </select>
             <button type="button" className="btn--ghost" onClick={() => void load()}>
               Обновить
+            </button>
+            <button type="button" className="btn--ghost" onClick={() => void copyList('supplier')}>
+              Копировать: поставщику
+            </button>
+            <button type="button" className="btn--ghost" onClick={() => void copyList('courier')}>
+              Копировать: курьеру
             </button>
             <button type="button" onClick={() => setCreating(true)}>
               + Заказ
@@ -323,9 +374,11 @@ export function Orders() {
                           </span>
                           <b>{fmtMoney(Number(i.line_total))} ₽</b>
                         </div>
+                        <ItemCut item={i} disabled={o.status === 'cancelled'} onSave={(cut) => saveCut(o, i, cut)} />
                       </li>
                     ))}
                   </ul>
+                  {o.comment && <p className="muted">Комментарий: {o.comment}</p>}
                   {disc > 0 && (
                     <>
                       <div className="order-detail__sum order-detail__sum--sub">
